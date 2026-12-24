@@ -144,10 +144,8 @@ private func sh(_ tool: String, _ arguments: [String]) -> (Int32, String) {
     @Test(arguments: ["ExFAT", "MS-DOS FAT32", "HFS+"])
     func otherFileSystems(fs: String) throws {
         let f = try Fixture()
-        let image = f.path("disk.dmg"), mount = f.path("DriveB")
-        try hdiutil(["create", "-size", "400m", "-fs", fs, "-volname", "HFT", image])
-        try hdiutil(["attach", image, "-nobrowse", "-mountpoint", mount])
-        defer { try? hdiutil(["detach", mount, "-force"]) }
+        let disk = try DiskImage(fs, size: "400m", at: f.path("DriveB"))
+        defer { try? disk.detach() }
         let contents = randomData(300_000)
         try f.write("DriveA/p/photo.jpg", contents)
         setxattr(f.path("DriveA/p/photo.jpg"), "user.tag", "1", 1, 0, 0)
@@ -172,8 +170,8 @@ private func sh(_ tool: String, _ arguments: [String]) -> (Int32, String) {
             #expect(FileManager.default.contents(atPath: aside) == before, "the damaged original was not kept")
         } else { Issue.record("damage not found on \(fs)") }
         // second scan after remount must not call anything damaged
-        try hdiutil(["detach", mount, "-force"])
-        try hdiutil(["attach", image, "-nobrowse", "-mountpoint", mount])
+        try disk.detach()
+        try disk.attach()
         let again = try f.engine.scan(backup, verify: false, Job())
         #expect(again.newlyDamaged == 0)
     }

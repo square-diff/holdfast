@@ -2,7 +2,7 @@
 # Builds once, then runs the test groups at the same time. Prints only what matters.
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p .build
-filter() { grep -E "error:|✘|warning:|Test run with" "$1" | cut -c1-300 | sort -u; }
+filter() { grep -E "error:|✘|↳|warning:|Test run with" "$1" | grep -vE "Target Platform|Library Version" | cut -c1-300 | sort -u; }
 swift build --build-tests > .build/build.log 2>&1 || { filter .build/build.log; exit 1; }
 filter .build/build.log
 pids=""

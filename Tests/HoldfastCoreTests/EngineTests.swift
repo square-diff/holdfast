@@ -3,21 +3,50 @@ import Foundation
 import Testing
 @testable import HoldfastCore
 
-/// The test groups run as separate processes, and macOS can refuse to mount a disk image while it is busy with others,
-/// so these take turns.
-func hdiutil(_ arguments: [String]) throws {
-    let lock = open(NSTemporaryDirectory() + "holdfast-tests-hdiutil.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-    defer { close(lock) }
-    try #require(flock(lock, LOCK_EX) == 0)
-    let p = Process(), pipe = Pipe()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-    p.arguments = arguments
-    p.standardOutput = pipe
-    p.standardError = pipe
-    try p.run()
-    let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    p.waitUntilExit()
-    try #require(p.terminationStatus == 0, "hdiutil \(arguments[0]): \(output)")
+/// A mounted disk image with a file system of its own. Call `detach` when done.
+final class DiskImage {
+    private let image: String, mount: String
+    private var device = ""
+
+    init(_ fs: String, size: String, at mount: String) throws {
+        image = mount + ".dmg"
+        self.mount = mount
+        try hdiutil(["create", "-ov", "-size", size, "-fs", fs, "-volname", "HFT", image])
+        try attach()
+    }
+
+    func attach() throws {
+        let output = try hdiutil(["attach", image, "-nobrowse", "-mountpoint", mount])
+        device = try #require(output.split(whereSeparator: \.isWhitespace).first { $0.hasPrefix("/dev/disk") }.map(String.init))
+    }
+
+    /// By device: a busy image can lose its mount point first, and could then not be found by it.
+    func detach() throws { try hdiutil(["detach", device, "-force"]) { access(self.device, F_OK) != 0 } }
+
+    /// The test groups run as separate processes, and macOS can refuse disk images while it is busy with others.
+    /// So these take turns, and try again for a while.
+    @discardableResult
+    private func hdiutil(_ arguments: [String], isDone: () -> Bool = { false }) throws -> String {
+        let lock = open(NSTemporaryDirectory() + "holdfast-tests-hdiutil.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        defer { close(lock) }
+        try #require(flock(lock, LOCK_EX) == 0)
+        var output = ""
+        for attempt in 0..<6 {
+            if attempt > 0 { sleep(2) }
+            if isDone() { return output }
+            let p = Process(), pipe = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+            p.arguments = arguments
+            p.standardOutput = pipe
+            p.standardError = pipe
+            try p.run()
+            output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            p.waitUntilExit()
+            if p.terminationStatus == 0 { return output }
+        }
+        try #require(Bool(false), "hdiutil \(arguments[0]) kept failing: \(output)")
+        return output
+    }
 }
 
 /// Folders under a temporary directory. A path containing "/DriveB/" counts as a separate physical drive.
@@ -443,10 +472,9 @@ func randomData(_ count: Int) -> Data {
 
     @Test func diskImageIsNeverASeparateDrive() throws {
         let f = try Fixture()
-        let image = f.path("disk.dmg"), mount = f.path("mount")
-        try hdiutil(["create", "-size", "20m", "-fs", "APFS", "-volname", "HF", image])
-        try hdiutil(["attach", image, "-nobrowse", "-mountpoint", mount])
-        defer { try? hdiutil(["detach", mount, "-force"]) }
+        let mount = f.path("mount")
+        let disk = try DiskImage("APFS", size: "20m", at: mount)
+        defer { try? disk.detach() }
         let drive = try Drive(containing: mount)
         #expect(!drive.provable)
         #expect(!Drive.isSeparate(drive, try Drive(containing: NSHomeDirectory())))

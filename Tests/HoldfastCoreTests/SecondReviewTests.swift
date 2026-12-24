@@ -51,13 +51,11 @@ private func setDate(_ path: String, _ seconds: Int) {
     @Test(arguments: ["ExFAT", "MS-DOS FAT32"])
     func madeUpInodes(fs: String) throws {
         let f = try Fixture()
-        let image = f.path("disk.dmg"), mount = f.path("DriveB")
-        try hdiutil(["create", "-size", "40m", "-fs", fs, "-volname", "HFT", image])
-        try hdiutil(["attach", image, "-nobrowse", "-mountpoint", mount])
-        defer { try? hdiutil(["detach", mount, "-force"]) }
+        let disk = try DiskImage(fs, size: "40m", at: f.path("DriveB"))
+        defer { try? disk.detach() }
         func remount() throws {
-            try hdiutil(["detach", mount, "-force"])
-            try hdiutil(["attach", image, "-nobrowse", "-mountpoint", mount])
+            try disk.detach()
+            try disk.attach()
         }
         let date = 1_700_000_000
 
