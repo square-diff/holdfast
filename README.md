@@ -28,7 +28,7 @@ If you would rather not trust a download, build it yourself.
 
 ## Build and test
 
-You need Xcode 16 or later. There are no third-party dependencies.
+You need a recent Xcode; this was built with 27.3. There are no third-party dependencies.
 
 ```sh
 scripts/test.sh

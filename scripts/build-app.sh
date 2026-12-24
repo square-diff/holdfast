@@ -15,7 +15,7 @@ fail() { echo "build-app: $*" >&2; exit 1; }
 # The prefix maps keep the builder's folder names out of the binary.
 build() {
     swift build -c release --product Holdfast --scratch-path "$scratch" --arch arm64 --arch x86_64 \
-        -Xswiftc -gnone -Xswiftc -file-prefix-map -Xswiftc "$root=." -Xcc "-ffile-prefix-map=$root=." "$@"
+        -Xswiftc -file-prefix-map -Xswiftc "$root=." -Xcc "-ffile-prefix-map=$root=." "$@"
 }
 build
 products=$(build --show-bin-path)
