@@ -247,3 +247,14 @@ func finish(_ output: OpenFile, expected: Data, metadataFrom original: OpenFile,
     guard try output.hash(job) == expected else { throw HoldfastError.problem(.changedWhileReading) }
     return try FileStamp(fd: output.fd)
 }
+
+extension Engine {
+    /// Connected places a checked folder's files could be copied to, and whether each is on a separate drive.
+    public func destinations(for report: CheckReport) throws -> [(place: Place, separate: Bool)] {
+        let source = try driveOf(report.folder)
+        return try places().compactMap { place in
+            guard let root = root(of: place), !isInside(root, report.folder), access(root, W_OK) == 0 else { return nil }
+            return (place, Drive.isSeparate(try driveOf(root), source))
+        }
+    }
+}

@@ -16,6 +16,7 @@ public struct PlaceSummary: Sendable, Equatable {
     public var singleBytes: Int64 = 0
     public var damaged = 0
     public var problems = 0
+    public init() {}
 }
 
 public struct ProblemFile: Sendable, Hashable, Identifiable {
