@@ -33,7 +33,7 @@ extension Engine {
         guard let row = try catalog.file(place: file.place.id, path: file.path), row.damaged else { throw HoldfastError.noGoodCopy }
         let path = root + "/" + file.path
         let damaged = try OpenFile(reading: path)
-        guard row.isUnedited(FileStamp(damaged.info)) else { throw HoldfastError.editedSince }
+        guard row.isUnedited(FileStamp(damaged.info), onFAT: isFAT(root)) else { throw HoldfastError.editedSince }
         let folder = (path as NSString).deletingLastPathComponent
         let temporary = folder + "/.holdfast-" + UUID().uuidString
 

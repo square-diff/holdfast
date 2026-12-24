@@ -30,10 +30,10 @@ struct FileRow: Sendable {
     var managed: Bool
 
     /// Nothing wrote to the file as far as the file system knows, so different contents mean damage.
-    /// Installers give new files fixed old dates; those are new files, with a new inode and change time. (exFAT makes up
-    /// inodes on every mount, but keeps the times.)
-    func isUnedited(_ stamp: FileStamp) -> Bool {
-        modified == stamp.modified && (inode == stamp.inode || changed == stamp.changed)
+    /// Installers give new files fixed old dates; those are new files, with a new inode and change time.
+    /// FAT disks tell neither, so there a different size counts as an edit.
+    func isUnedited(_ stamp: FileStamp, onFAT: Bool) -> Bool {
+        modified == stamp.modified && (onFAT ? size == stamp.size : inode == stamp.inode || changed == stamp.changed)
     }
 }
 

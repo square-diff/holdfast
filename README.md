@@ -59,7 +59,7 @@ The catalog (file names, sizes, dates and hashes) and any recovery data stay on 
 - Files with resource forks are not compared in full, so a folder that holds any is never called safe.
 - Files that share storage also share damage. Sharing does not replace a copy on another drive.
 - macOS puts a quarantine mark on every file a sandboxed app writes, so files that Holdfast copies, repairs or makes share storage carry it. Documents open as usual. If macOS refuses to run a copied or repaired program, remove the mark with `xattr -d com.apple.quarantine <file>`. Holdfast never touches programs, installers or disk images when sharing storage.
-- Damage is recognised by contents that changed while the modification date did not. Software that edits a file and puts the old date back looks the same; you can mark such a change as intended.
+- Damage is recognised by contents that changed while the modification date did not. Software that edits a file and puts the old date back looks the same; you can mark such a change as intended. On exFAT and FAT drives, a file cut short by damage looks edited.
 - Recovery data is not a backup. It repairs small damage. It cannot replace a lost file or drive.
 - Disk images never count as separate drives.
 - A network share is counted by its server: two shares on one server are one place to lose. Folders shared by this Mac and mounts made by apps, such as encrypted vaults, never count as separate drives.

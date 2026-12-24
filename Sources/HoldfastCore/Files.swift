@@ -199,6 +199,22 @@ func canonicalPath(_ path: String) throws -> String {
     return String(cString: resolved)
 }
 
+/// Whether nothing is stored under exactly this name any more. Unlike `lstat`, this is not fooled by a rename that only
+/// changed capitals, or by a link where a folder used to be. False when it cannot be told.
+func isGone(_ path: String) -> Bool {
+    guard let actual = realpath(path, nil) else { return errno == ENOENT || errno == ENOTDIR }
+    defer { free(actual) }
+    var info = stat()
+    return strcmp(actual, path) != 0 || (lstat(path, &info) == 0 && info.st_mode & S_IFMT != S_IFREG)
+}
+
+/// exFAT and FAT have no inodes, change times or extended attributes of their own; macOS makes them up.
+func isFAT(_ path: String) -> Bool {
+    var fs = statfs()
+    guard statfs(path, &fs) == 0 else { return false }
+    return ["exfat", "msdos"].contains(withUnsafeBytes(of: fs.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) })
+}
+
 func isInside(_ path: String, _ folder: String) -> Bool {
     path == folder || path.hasPrefix(folder == "/" ? "/" : folder + "/")
 }
@@ -233,10 +249,7 @@ enum Walker {
         }
         defer { fts_close(tree) }
 
-        var fs = statfs()
-        guard statfs(root, &fs) == 0 else { throw HoldfastError.io(errno) }
-        let format = withUnsafeBytes(of: fs.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-        let hasAppleDoubles = ["exfat", "msdos"].contains(format)
+        let hasAppleDoubles = isFAT(root)
         var device: dev_t?
         var managedLevel: Int?
         let prefix = root == "/" ? 1 : root.utf8.count + 1

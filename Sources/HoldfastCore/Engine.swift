@@ -130,6 +130,7 @@ public final class Engine: Sendable {
         job.begin(verify ? "Reading every file" : "Looking for changes")
 
         let pass = try catalog.query("SELECT coalesce(max(seen),0)+1 FROM files WHERE place=?", [.int(place.id)]) { $0.int(0) }[0]
+        let onFAT = isFAT(root)
         var summary = ScanSummary()
         var problems: [(path: String, reason: FileProblem)] = []
         var unreadFolders: Set<PathKey> = []
@@ -139,7 +140,7 @@ public final class Engine: Sendable {
             switch event {
             case .file(let entry):
                 job.start(entry.path)
-                if let problem = try scan(entry, in: place, root: root, verify: verify, pass: pass, &summary, &unreadable, job) {
+                if let problem = try scan(entry, in: place, root: root, verify: verify, pass: pass, onFAT: onFAT, &summary, &unreadable, job) {
                     problems.append((entry.path, problem))
                 }
                 job.finishFile()
@@ -147,8 +148,8 @@ public final class Engine: Sendable {
                 problems.append((path, reason))
                 if isFolder { unreadFolders.insert(PathKey(path)) }
             case .empty(let path, let stamp):
-                guard let known = try known(path, stamp, in: place, root: root, pass: pass) else { break }
-                if known.isUnedited(stamp) {
+                guard let known = try known(path, stamp, in: place, root: root, pass: pass, onFAT: onFAT) else { break }
+                if known.isUnedited(stamp, onFAT: onFAT) {
                     // Emptied without its date changing: damage, not an edit.
                     if !known.damaged { summary.newlyDamaged += 1 }
                     try catalog.run("UPDATE files SET damaged=1, seen=? WHERE id=?", [.int(pass), .int(known.id)])
@@ -168,9 +169,7 @@ public final class Engine: Sendable {
                     if unreadFolders.contains(PathKey(folder as String)) { return false }
                     folder = folder.deletingLastPathComponent as NSString
                 }
-                var info = stat()
-                if lstat(root + "/" + path, &info) == 0 { return info.st_mode & S_IFMT != S_IFREG }
-                return errno == ENOENT || errno == ENOTDIR
+                return isGone(root + "/" + path)
             }
         // A drive pulled out mid-scan must not look like a folder whose files were all deleted.
         guard self.root(of: place) == root else { throw HoldfastError.placeOffline }
@@ -196,13 +195,14 @@ public final class Engine: Sendable {
     }
 
     /// The catalog's record of a file, following it if it was renamed or moved within the place.
-    private func known(_ path: String, _ stamp: FileStamp, in place: Place, root: String, pass: Int64) throws -> FileRow? {
+    private func known(_ path: String, _ stamp: FileStamp, in place: Place, root: String, pass: Int64, onFAT: Bool) throws -> FileRow? {
         if let row = try catalog.file(place: place.id, path: path) { return row }
+        if onFAT { return nil }
         let moved = try catalog.query("""
             SELECT \(Catalog.fileColumns) FROM files f WHERE place=? AND inode=? AND modified=? AND seen<>?
             """, [.int(place.id), .int(Int64(bitPattern: stamp.inode)), .int(stamp.modified), .int(pass)], Catalog.file)
             // If the old name still exists, this is another link to the file, not a move.
-            .first { access(root + "/" + $0.path, F_OK) != 0 && errno == ENOENT }
+            .first { isGone(root + "/" + $0.path) }
         guard var moved else { return nil }
         try catalog.run("UPDATE files SET path=? WHERE id=?", [.text(path), .int(moved.id)])
         moved.path = path
@@ -210,9 +210,9 @@ public final class Engine: Sendable {
     }
 
     /// Returns the problem, if the file could not be read.
-    private func scan(_ entry: Walker.Entry, in place: Place, root: String, verify: Bool, pass: Int64,
+    private func scan(_ entry: Walker.Entry, in place: Place, root: String, verify: Bool, pass: Int64, onFAT: Bool,
                       _ summary: inout ScanSummary, _ unreadable: inout [Int64], _ job: Job) throws -> FileProblem? {
-        let known = try known(entry.path, entry.stamp, in: place, root: root, pass: pass)
+        let known = try known(entry.path, entry.stamp, in: place, root: root, pass: pass, onFAT: onFAT)
         if !verify, let known, known.size == entry.stamp.size, known.modified == entry.stamp.modified,
            known.changed == entry.stamp.changed, known.inode == entry.stamp.inode {
             try catalog.run("UPDATE files SET seen=?, managed=? WHERE id=?", [.int(pass), .bool(entry.managed), .int(known.id)])
@@ -224,7 +224,7 @@ public final class Engine: Sendable {
             summary.read += 1
             // Judge by the stamp of what was read, not of what was listed a moment earlier.
             // The size may differ: file system damage often cuts files short.
-            if let known, known.hash != hash, known.isUnedited(stamp) {
+            if let known, known.hash != hash, known.isUnedited(stamp, onFAT: onFAT) {
                 if !known.damaged { summary.newlyDamaged += 1 }
                 try catalog.run("UPDATE files SET damaged=1, seen=? WHERE id=?", [.int(pass), .int(known.id)])
             } else {
@@ -243,7 +243,7 @@ public final class Engine: Sendable {
             guard self.root(of: place) == root else { throw HoldfastError.placeOffline }
             // The disk refusing to return an unedited file is damage too, and can be repaired the same way.
             // Recorded only once the scan has finished with the drive still there.
-            if error == .problem(.unreadable), let known, known.isUnedited(entry.stamp) {
+            if error == .problem(.unreadable), let known, known.isUnedited(entry.stamp, onFAT: onFAT) {
                 if !known.damaged { summary.newlyDamaged += 1 }
                 unreadable.append(known.id)
             }

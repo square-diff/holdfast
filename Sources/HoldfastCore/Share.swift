@@ -113,12 +113,12 @@ func shareStorage(of keeper: String, with path: String, _ job: Job) throws -> Fi
 
     let temporary = (path as NSString).deletingLastPathComponent + "/.holdfast-" + UUID().uuidString
     guard fclonefileat(source.fd, AT_FDCWD, temporary, 0) == 0 else { throw HoldfastError.io(errno) }
-    var cloneInode: UInt64?
+    var cloned = stat()
+    guard lstat(temporary, &cloned) == 0 else { throw HoldfastError.io(errno) }
     do {
         // Reopened for writing: a clone starts with the keeper's permissions, which may be read-only.
         chmod(temporary, 0o600)
         let clone = try OpenFile(reading: temporary)
-        cloneInode = clone.info.st_ino
         try removeAttributes(clone)
         try copyMetadata(from: old, to: clone)
         // The clone was taken from an unlocked file: make sure it was not edited between comparing and cloning.
@@ -140,7 +140,7 @@ func shareStorage(of keeper: String, with path: String, _ job: Job) throws -> Fi
     } catch {
         // Only ever remove the clone, never a file that was swapped out.
         var info = stat()
-        if lstat(temporary, &info) == 0, info.st_ino == cloneInode { unlink(temporary) }
+        if lstat(temporary, &info) == 0, info.st_ino == cloned.st_ino { unlink(temporary) }
         throw error
     }
 }
