@@ -125,14 +125,14 @@ func shareStorage(of keeper: String, with path: String, _ job: Job) throws -> Fi
         guard try FileStamp(fd: source.fd) == sourceStamp, try FileStamp(fd: old.fd) == oldStamp else {
             throw HoldfastError.problem(.changedWhileReading)
         }
-        guard renameatx_np(AT_FDCWD, temporary, AT_FDCWD, path, UInt32(RENAME_SWAP)) == 0 else { throw HoldfastError.io(errno) }
+        guard try swapNames(temporary, path) else { throw HoldfastError.io(ENOTSUP) }
         let cloneStamp = try FileStamp(fd: clone.fd)
 
         // `temporary` now names whatever was at `path`. Only remove it if it is the very file that was compared.
         var swapped = stat()
         let now = lstat(temporary, &swapped) == 0 ? FileStamp(swapped) : nil
         guard let now, now.inode == oldStamp.inode, now.size == oldStamp.size, now.modified == oldStamp.modified else {
-            _ = renameatx_np(AT_FDCWD, temporary, AT_FDCWD, path, UInt32(RENAME_SWAP))
+            _ = try swapNames(temporary, path)
             throw HoldfastError.problem(.changedWhileReading)
         }
         unlink(temporary)

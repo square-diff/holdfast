@@ -49,11 +49,10 @@ extension Engine {
             guard lstat(path, &info) == 0, FileStamp(info) == FileStamp(damaged.info) else {
                 throw HoldfastError.editedSince
             }
-            if renamex_np(temporary, path, UInt32(RENAME_SWAP)) == 0 {
+            if try swapNames(temporary, path) {
                 // The name never stops pointing at a file, even if the power goes now.
                 try renameExclusively(temporary, to: aside)
             } else {
-                guard errno == ENOTSUP else { throw HoldfastError.io(errno) }
                 try renameExclusively(path, to: aside)
                 do { try renameExclusively(temporary, to: path) } catch {
                     try? renameExclusively(aside, to: path)

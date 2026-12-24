@@ -183,6 +183,16 @@ public func isProgram(_ path: String) -> Bool {
     return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_mode & 0o111 != 0
 }
 
+/// Exchanges what two names point at. False, with nothing changed, where the disk cannot do that.
+/// The disk is asked first: on macOS 26, FAT32 reports a swap as done after overwriting the second file.
+func swapNames(_ a: String, _ b: String) throws -> Bool {
+    let disk = try URL(fileURLWithPath: a).resourceValues(forKeys: [.volumeSupportsSwapRenamingKey])
+    guard disk.volumeSupportsSwapRenaming == true else { return false }
+    if renamex_np(a, b, UInt32(RENAME_SWAP)) == 0 { return true }
+    guard errno == ENOTSUP else { throw HoldfastError.io(errno) }
+    return false
+}
+
 /// Renames without ever replacing a file.
 func renameExclusively(_ old: String, to new: String) throws {
     if renamex_np(old, new, UInt32(RENAME_EXCL)) == 0 { return }

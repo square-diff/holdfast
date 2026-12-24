@@ -166,14 +166,26 @@ private func sh(_ tool: String, _ arguments: [String]) -> (Int32, String) {
         try f.damage("DriveB/backup/photo.jpg", at: 5000, count: 300)
         try f.engine.scan(backup, verify: true, Job())
         if let damaged = try f.engine.damagedFiles().first {
-            try f.engine.repair(damaged, Job())
+            let before = try f.read("DriveB/backup/photo.jpg")
+            let aside = try f.engine.repair(damaged, Job())
             #expect(try f.read("DriveB/backup/photo.jpg") == contents)
+            #expect(FileManager.default.contents(atPath: aside) == before, "the damaged original was not kept")
         } else { Issue.record("damage not found on \(fs)") }
         // second scan after remount must not call anything damaged
         try hdiutil(["detach", mount, "-force"])
         try hdiutil(["attach", image, "-nobrowse", "-mountpoint", mount])
         let again = try f.engine.scan(backup, verify: false, Job())
         #expect(again.newlyDamaged == 0)
+    }
+
+    // Where swapping works it must be used: it never leaves a moment without a file under the name.
+    @Test func swapsNamesOnAPFS() throws {
+        let f = try Fixture()
+        try f.write("DriveA/a", "a")
+        try f.write("DriveA/b", "b")
+        #expect(try swapNames(f.path("DriveA/a"), f.path("DriveA/b")))
+        #expect(try f.read("DriveA/a") == Data("b".utf8))
+        #expect(try f.read("DriveA/b") == Data("a".utf8))
     }
 
     // The old name is still there, so the second name must not take over its record.
