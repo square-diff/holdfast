@@ -17,8 +17,8 @@ Holdfast has no command that deletes your files.
 
 ## Install
 
-1. Download `Holdfast-1.0.0.zip` and `Holdfast-1.0.0.zip.sha256` from the [releases page](https://github.com/square-diff/holdfast/releases) into the same folder.
-2. Optionally, in Terminal, in that folder: `shasum -c Holdfast-1.0.0.zip.sha256`. This detects a broken download. It does not prove who made the file.
+1. Download `Holdfast-1.0.1.zip` and `Holdfast-1.0.1.zip.sha256` from the [releases page](https://github.com/square-diff/holdfast/releases) into the same folder.
+2. Optionally, in Terminal, in that folder: `shasum -c Holdfast-1.0.1.zip.sha256`. This detects a broken download. It does not prove who made the file.
 3. Unzip and move `Holdfast.app` to Applications.
 
 The app is signed ad hoc and is not notarized by Apple, so the first time you open it macOS will refuse:
