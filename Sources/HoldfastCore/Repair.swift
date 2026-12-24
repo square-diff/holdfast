@@ -33,27 +33,40 @@ extension Engine {
         guard let row = try catalog.file(place: file.place.id, path: file.path), row.damaged else { throw HoldfastError.noGoodCopy }
         let path = root + "/" + file.path
         let damaged = try OpenFile(reading: path)
+        guard row.isUnedited(FileStamp(damaged.info)) else { throw HoldfastError.editedSince }
         let folder = (path as NSString).deletingLastPathComponent
         let temporary = folder + "/.holdfast-" + UUID().uuidString
 
         try rebuild(row, damaged, at: temporary, job)
+        var repaired = stat()
+        guard lstat(temporary, &repaired) == 0 else { throw HoldfastError.io(errno) }
         do {
             let name = path as NSString
             let suffix = name.pathExtension.isEmpty ? "" : "." + name.pathExtension
             let aside = unusedPath(name.deletingPathExtension + " (damaged)" + suffix)
-            // Exclusive renames: neither step can replace a file.
-            guard renamex_np(path, aside, UInt32(RENAME_EXCL)) == 0 else { throw HoldfastError.io(errno) }
-            guard renamex_np(temporary, path, UInt32(RENAME_EXCL)) == 0 else {
-                let code = errno
-                _ = renamex_np(aside, path, UInt32(RENAME_EXCL))
-                throw HoldfastError.io(code)
-            }
             var info = stat()
+            // Repairing can take a while. If the file was edited or replaced meanwhile, leave it alone.
+            guard lstat(path, &info) == 0, FileStamp(info) == FileStamp(damaged.info) else {
+                throw HoldfastError.editedSince
+            }
+            if renamex_np(temporary, path, UInt32(RENAME_SWAP)) == 0 {
+                // The name never stops pointing at a file, even if the power goes now.
+                try renameExclusively(temporary, to: aside)
+            } else {
+                guard errno == ENOTSUP else { throw HoldfastError.io(errno) }
+                try renameExclusively(path, to: aside)
+                do { try renameExclusively(temporary, to: path) } catch {
+                    try? renameExclusively(aside, to: path)
+                    throw error
+                }
+            }
             guard lstat(path, &info) == 0 else { throw HoldfastError.io(errno) }
             try catalog.record(place: row.place, path: row.path, stamp: FileStamp(info), hash: row.hash, managed: row.managed, seen: 0)
             return aside
         } catch {
-            unlink(temporary)
+            // After a swap this name holds the damaged original, which is never removed.
+            var info = stat()
+            if lstat(temporary, &info) == 0, info.st_ino == repaired.st_ino { unlink(temporary) }
             throw error
         }
     }

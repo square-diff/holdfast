@@ -217,11 +217,11 @@ final class Model {
         check(url)
     }
 
-    func check(_ url: URL) {
+    func check(_ url: URL, keepingRescue: Bool = false) {
         guard job == nil else { return }
         screen = .check
         report = nil
-        rescued = nil
+        if !keepingRescue { rescued = nil }
         // Dropped folders need this; for chosen ones it does nothing. Kept open so the report's files stay reachable.
         _ = url.startAccessingSecurityScopedResource()
         let path = url.path
@@ -235,7 +235,8 @@ final class Model {
         guard let report else { return }
         perform(on: .check) { engine, job in try engine.rescue(report, including: wanted, to: place, job) } then: { [self] in
             rescued = $0
-            self.report = $0.report
+            // Only reading everything again can say whether the folder is safe to delete now.
+            check(URL(fileURLWithPath: report.folder), keepingRescue: true)
         }
     }
 
@@ -243,15 +244,20 @@ final class Model {
 
     func repair(_ files: [DamagedFile]) {
         perform(on: .damage) { engine, job in
-            var failed: [String] = []
+            var failed: [String] = [], programs = false
             for file in files {
-                do { try engine.repair(file, job) } catch HoldfastError.cancelled { throw HoldfastError.cancelled } catch {
+                do {
+                    let aside = try engine.repair(file, job)
+                    programs = programs || isProgram(aside)
+                } catch HoldfastError.cancelled { throw HoldfastError.cancelled } catch {
                     failed.append("\(file.path): \(describe(error))")
                 }
             }
-            return failed
-        } then: { [self] failed in
-            if !failed.isEmpty { message = failed.prefix(5).joined(separator: "\n\n") }
+            var notes = Array(failed.prefix(5))
+            if programs { notes.append("Some repaired files are programs or scripts. " + programNote) }
+            return notes
+        } then: { [self] notes in
+            if !notes.isEmpty { message = notes.joined(separator: "\n\n") }
         }
     }
 
@@ -277,6 +283,9 @@ func reveal(_ path: String) {
 
 // MARK: Words
 
+/// macOS marks every file a sandboxed app writes, and won't run programs that carry the mark.
+let programNote = "macOS won’t run them until you remove the quarantine mark it puts on files written by sandboxed apps. In Terminal: xattr -d com.apple.quarantine, then the file."
+
 func describe(_ error: Error) -> String {
     switch error {
     case HoldfastError.placeOffline:
@@ -287,6 +296,7 @@ func describe(_ error: Error) -> String {
         "There isn’t enough free space. This needs \(size(needed))."
     case HoldfastError.noGoodCopy:
         "There’s no undamaged copy to repair from, and no recovery data that can rebuild it. The file was left as it is."
+    case HoldfastError.editedSince: "It was edited after the damage was found, so it was left alone. Update the place to look at it again."
     case HoldfastError.cannotShare(let reason): reason
     case HoldfastError.catalog(let reason): "Holdfast’s catalog reported a problem: \(reason)"
     case HoldfastError.problem(let problem): describe(problem)
@@ -310,7 +320,7 @@ func describe(_ problem: FileProblem) -> String {
 
 func size(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .file)) }
 
-func count(_ n: Int, _ noun: String) -> String { "\(n.formatted()) \(noun)\(n == 1 ? "" : "s")" }
+func count(_ n: Int, _ noun: String, _ plural: String? = nil) -> String { "\(n.formatted()) \(n == 1 ? noun : plural ?? noun + "s")" }
 
 func ago(_ date: Date?) -> String {
     date.map { $0.timeIntervalSinceNow > -60 ? "just now" : $0.formatted(.relative(presentation: .named)) } ?? "never"

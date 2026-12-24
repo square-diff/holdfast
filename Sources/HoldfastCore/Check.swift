@@ -45,10 +45,11 @@ public struct CheckReport: Sendable {
 }
 
 public struct RescueResult: Sendable {
-    public var report: CheckReport
     public var folder: String
     public var copied: Int
     public var failed: [String]
+    /// Copied programs and scripts, which macOS will not run because a sandboxed app wrote them.
+    public var programs: Int
 }
 
 extension Engine {
@@ -159,7 +160,8 @@ extension Engine {
         return .onlyHere
     }
 
-    /// Copies files from a checked folder into a new folder inside `place`, reads each copy back, and updates the report.
+    /// Copies files from a checked folder into a new folder inside `place` and reads each copy back.
+    /// The report stays as it was: only a new check can say whether the folder is safe to delete now.
     public func rescue(_ report: CheckReport, including wanted: (CopyStatus) -> Bool, to place: Place, _ job: Job) throws -> RescueResult {
         guard let root = root(of: place) else { throw HoldfastError.placeOffline }
         guard !isInside(root, report.folder) else { throw HoldfastError.overlapsPlace(place.name) }
@@ -174,8 +176,7 @@ extension Engine {
         job.begin("Copying to \(place.name)")
         let day = Date().formatted(.iso8601.year().month().day())
         let destination = unusedPath(root + "/Rescued from \(report.name) \(day)")
-        let separate = Drive.isSeparate(try driveOf(root), try driveOf(report.folder))
-        var result = RescueResult(report: report, folder: destination, copied: 0, failed: [])
+        var result = RescueResult(folder: destination, copied: 0, failed: [], programs: 0)
         try FileManager.default.createDirectory(atPath: destination, withIntermediateDirectories: false)
         for index in indexes {
             try job.check()
@@ -189,9 +190,8 @@ extension Engine {
                 // Marked as managed until the next scan has looked at where it landed.
                 try catalog.record(place: place.id, path: String(target.dropFirst(root == "/" ? 1 : root.count + 1)),
                                    stamp: stamp, hash: file.hash, managed: true, seen: 0)
-                result.report.files[index].status = separate
-                    ? .separateDrive(place: place.name, path: target) : .sameDrive(place: place.name, path: target)
                 result.copied += 1
+                if isProgram(target) { result.programs += 1 }
             } catch HoldfastError.cancelled {
                 throw HoldfastError.cancelled
             } catch {

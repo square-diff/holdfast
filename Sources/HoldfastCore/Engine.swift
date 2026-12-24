@@ -102,9 +102,9 @@ public final class Engine: Sendable {
             result.files = Int($0.int(0)); result.bytes = $0.int(1); result.damaged = Int($0.int(2))
         }
         try catalog.query("""
-            SELECT count(*), total(size) FROM files f WHERE place=?1 AND NOT (?2 AND EXISTS(
-              SELECT 1 FROM files o JOIN places p ON p.id=o.place
-              WHERE o.hash=f.hash AND o.damaged=0 AND p.provable AND p.drive<>?3 AND p.volume<>?4))
+            SELECT count(*), total(size) FROM files WHERE place=?1 AND NOT (?2 AND hash IN (
+              SELECT o.hash FROM files o JOIN places p ON p.id=o.place
+              WHERE o.damaged=0 AND p.provable AND p.drive<>?3 AND p.volume<>?4))
             """, [.int(place.id), .bool(place.driveProvable), .text(place.driveKey), .text(place.volume)]) {
             result.single = Int($0.int(0)); result.singleBytes = $0.int(1)
         }
@@ -132,33 +132,52 @@ public final class Engine: Sendable {
         let pass = try catalog.query("SELECT coalesce(max(seen),0)+1 FROM files WHERE place=?", [.int(place.id)]) { $0.int(0) }[0]
         var summary = ScanSummary()
         var problems: [(path: String, reason: FileProblem)] = []
-        var unreadFolders: [String] = []
+        var unreadFolders: Set<PathKey> = []
+        var unreadable: [Int64] = []
 
         try Walker.walk(root, job) { event in
             switch event {
             case .file(let entry):
                 job.start(entry.path)
-                if let problem = try scan(entry, in: place, root: root, verify: verify, pass: pass, &summary, job) {
+                if let problem = try scan(entry, in: place, root: root, verify: verify, pass: pass, &summary, &unreadable, job) {
                     problems.append((entry.path, problem))
                 }
                 job.finishFile()
             case .problem(let path, let reason, let isFolder):
                 problems.append((path, reason))
-                if isFolder { unreadFolders.append(path) }
-            case .empty, .link:
+                if isFolder { unreadFolders.insert(PathKey(path)) }
+            case .empty(let path, let stamp):
+                guard let known = try known(path, stamp, in: place, root: root, pass: pass) else { break }
+                if known.isUnedited(stamp) {
+                    // Emptied without its date changing: damage, not an edit.
+                    if !known.damaged { summary.newlyDamaged += 1 }
+                    try catalog.run("UPDATE files SET damaged=1, seen=? WHERE id=?", [.int(pass), .int(known.id)])
+                } else {
+                    try catalog.run("DELETE FROM files WHERE id=?", [.int(known.id)])
+                }
+            case .link:
                 break
             }
         }
 
+        // Forget only files that are provably gone: not ones in folders that could not be read, or on a drive that dropped out.
+        let gone = try catalog.query("SELECT id,path FROM files WHERE place=? AND seen<>?", [.int(place.id), .int(pass)]) { ($0.int(0), $0.text(1)) }
+            .filter { _, path in
+                var folder = path as NSString
+                while folder.length > 0 {
+                    if unreadFolders.contains(PathKey(folder as String)) { return false }
+                    folder = folder.deletingLastPathComponent as NSString
+                }
+                var info = stat()
+                if lstat(root + "/" + path, &info) == 0 { return info.st_mode & S_IFMT != S_IFREG }
+                return errno == ENOENT || errno == ENOTDIR
+            }
         // A drive pulled out mid-scan must not look like a folder whose files were all deleted.
         guard self.root(of: place) == root else { throw HoldfastError.placeOffline }
         summary.problems = problems.count
         try catalog.transaction {
-            for folder in unreadFolders {
-                try catalog.run("UPDATE files SET seen=?1 WHERE place=?2 AND substr(path,1,length(?3))=?3",
-                                [.int(pass), .int(place.id), .text(folder + "/")])
-            }
-            try catalog.run("DELETE FROM files WHERE place=? AND seen<>?", [.int(place.id), .int(pass)])
+            for (id, _) in gone { try catalog.run("DELETE FROM files WHERE id=?", [.int(id)]) }
+            for id in unreadable { try catalog.run("UPDATE files SET damaged=1 WHERE id=?", [.int(id)]) }
             try catalog.run("DELETE FROM problems WHERE place=?", [.int(place.id)])
             for problem in problems {
                 try catalog.run("INSERT INTO problems VALUES(?,?,?)",
@@ -176,12 +195,26 @@ public final class Engine: Sendable {
         return summary
     }
 
+    /// The catalog's record of a file, following it if it was renamed or moved within the place.
+    private func known(_ path: String, _ stamp: FileStamp, in place: Place, root: String, pass: Int64) throws -> FileRow? {
+        if let row = try catalog.file(place: place.id, path: path) { return row }
+        let moved = try catalog.query("""
+            SELECT \(Catalog.fileColumns) FROM files f WHERE place=? AND inode=? AND modified=? AND seen<>?
+            """, [.int(place.id), .int(Int64(bitPattern: stamp.inode)), .int(stamp.modified), .int(pass)], Catalog.file)
+            // If the old name still exists, this is another link to the file, not a move.
+            .first { access(root + "/" + $0.path, F_OK) != 0 && errno == ENOENT }
+        guard var moved else { return nil }
+        try catalog.run("UPDATE files SET path=? WHERE id=?", [.text(path), .int(moved.id)])
+        moved.path = path
+        return moved
+    }
+
     /// Returns the problem, if the file could not be read.
     private func scan(_ entry: Walker.Entry, in place: Place, root: String, verify: Bool, pass: Int64,
-                      _ summary: inout ScanSummary, _ job: Job) throws -> FileProblem? {
-        let known = try catalog.file(place: place.id, path: entry.path)
-        let unedited = known.map { $0.size == entry.stamp.size && $0.modified == entry.stamp.modified } ?? false
-        if !verify, unedited, let known, known.changed == entry.stamp.changed, known.inode == entry.stamp.inode {
+                      _ summary: inout ScanSummary, _ unreadable: inout [Int64], _ job: Job) throws -> FileProblem? {
+        let known = try known(entry.path, entry.stamp, in: place, root: root, pass: pass)
+        if !verify, let known, known.size == entry.stamp.size, known.modified == entry.stamp.modified,
+           known.changed == entry.stamp.changed, known.inode == entry.stamp.inode {
             try catalog.run("UPDATE files SET seen=?, managed=? WHERE id=?", [.int(pass), .bool(entry.managed), .int(known.id)])
             summary.unchanged += 1
             return nil
@@ -190,7 +223,8 @@ public final class Engine: Sendable {
             let (hash, stamp) = try hashFile(at: root + "/" + entry.path, job)
             summary.read += 1
             // Judge by the stamp of what was read, not of what was listed a moment earlier.
-            if let known, known.hash != hash, known.size == stamp.size, known.modified == stamp.modified {
+            // The size may differ: file system damage often cuts files short.
+            if let known, known.hash != hash, known.isUnedited(stamp) {
                 if !known.damaged { summary.newlyDamaged += 1 }
                 try catalog.run("UPDATE files SET damaged=1, seen=? WHERE id=?", [.int(pass), .int(known.id)])
             } else {
@@ -201,17 +235,17 @@ public final class Engine: Sendable {
             let problem: FileProblem
             switch error {
             case .problem(let p): problem = p
-            case .io(ENOENT): return nil // deleted since it was listed
+            case .io(ENOENT): return nil // deleted since it was listed, or the drive dropped out; settled after the walk
             case .io: problem = .unreadable
             default: throw error
             }
             // Reads also fail when the drive is pulled out; that says nothing about the file.
             guard self.root(of: place) == root else { throw HoldfastError.placeOffline }
-            if let known, unedited {
-                // The disk refusing to return an unedited file is damage too, and can be repaired the same way.
-                let damaged = known.damaged || problem == .unreadable
-                if damaged, !known.damaged { summary.newlyDamaged += 1 }
-                try catalog.run("UPDATE files SET damaged=?, seen=? WHERE id=?", [.bool(damaged), .int(pass), .int(known.id)])
+            // The disk refusing to return an unedited file is damage too, and can be repaired the same way.
+            // Recorded only once the scan has finished with the drive still there.
+            if error == .problem(.unreadable), let known, known.isUnedited(entry.stamp) {
+                if !known.damaged { summary.newlyDamaged += 1 }
+                unreadable.append(known.id)
             }
             return problem
         }
@@ -220,7 +254,7 @@ public final class Engine: Sendable {
     // MARK: Recovery data
 
     func recoveryURL(_ hash: Data) -> URL {
-        let name = hash.map { String(format: "%02x", $0) }.joined()
+        let name = hex(hash)
         return recoveryFolder.appendingPathComponent(String(name.prefix(2)), isDirectory: true)
             .appendingPathComponent(name + ".recovery")
     }
@@ -263,7 +297,7 @@ public final class Engine: Sendable {
     func removeUnusedRecoveryData() throws {
         let needed = Set(try catalog.query("""
             SELECT DISTINCT hash FROM files f JOIN places p ON p.id=f.place WHERE p.recovery=1
-            """) { recoveryURL($0.blob(0)).lastPathComponent })
+            """) { hex($0.blob(0)) + ".recovery" })
         guard let all = FileManager.default.enumerator(at: recoveryFolder, includingPropertiesForKeys: nil) else { return }
         for case let url as URL in all where url.pathExtension == "recovery" && !needed.contains(url.lastPathComponent) {
             try? FileManager.default.removeItem(at: url)
@@ -284,7 +318,7 @@ public final class Engine: Sendable {
     public func checksumList(for place: Place) throws -> String {
         try catalog.query("SELECT hash,path FROM files WHERE place=? ORDER BY path", [.int(place.id)]) { row in
             let path = row.text(1)
-            let hash = row.blob(0).map { String(format: "%02x", $0) }.joined()
+            let hash = hex(row.blob(0))
             guard path.contains(where: { $0 == "\\" || $0 == "\n" }) else { return "\(hash)  \(path)\n" }
             // The format's own escaping: a leading backslash, then \\ and \n.
             return "\\\(hash)  " + path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\n", with: "\\n") + "\n"

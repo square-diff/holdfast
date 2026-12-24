@@ -259,7 +259,6 @@ func randomData(_ count: Int) -> Data {
         let result = try f.engine.rescue(report, including: { $0 == .onlyHere }, to: backup, Job())
         #expect(result.copied == 1)
         #expect(result.failed.isEmpty)
-        #expect(result.report.verdict == .safe)
         #expect(try f.engine.check(folder: f.path("DriveA/old"), Job()).verdict == .safe)
         #expect(FileManager.default.contentsEqual(atPath: f.path("DriveA/old/deep/only.bin"), andPath: result.folder + "/deep/only.bin"))
         // A second rescue never writes into the first one's folder.
@@ -276,7 +275,7 @@ func randomData(_ count: Int) -> Data {
         try f.write("DriveA/old/a", "ALPHA")
         let result = try f.engine.rescue(report, including: { $0 == .onlyHere }, to: backup, Job())
         #expect(result.failed == ["a"])
-        #expect(result.report.verdict == .onlyHere)
+        #expect(try f.engine.check(folder: f.path("DriveA/old"), Job()).verdict == .onlyHere)
         #expect(!FileManager.default.fileExists(atPath: result.folder + "/a"))
     }
 }

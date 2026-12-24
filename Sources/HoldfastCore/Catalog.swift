@@ -28,6 +28,13 @@ struct FileRow: Sendable {
     var verifiedAt: Date
     var damaged: Bool
     var managed: Bool
+
+    /// Nothing wrote to the file as far as the file system knows, so different contents mean damage.
+    /// Installers give new files fixed old dates; those are new files, with a new inode and change time. (exFAT makes up
+    /// inodes on every mount, but keeps the times.)
+    func isUnedited(_ stamp: FileStamp) -> Bool {
+        modified == stamp.modified && (inode == stamp.inode || changed == stamp.changed)
+    }
 }
 
 enum Value {
@@ -82,6 +89,7 @@ final class Catalog: @unchecked Sendable {
               damaged INTEGER NOT NULL DEFAULT 0, managed INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0,
               UNIQUE(place, path));
             CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
+            CREATE INDEX IF NOT EXISTS files_inode ON files(place, inode);
             CREATE TABLE IF NOT EXISTS problems(
               place INTEGER NOT NULL REFERENCES places(id) ON DELETE CASCADE, path TEXT NOT NULL, reason TEXT NOT NULL);
             PRAGMA user_version=\(Self.version);

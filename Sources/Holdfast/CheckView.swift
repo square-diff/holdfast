@@ -96,7 +96,9 @@ private struct ReportView: View {
         VStack(spacing: 0) {
             if lines != nil { header }
             if let rescued = model.rescued {
-                Text("\(count(rescued.copied, "file")) copied and read back." + (rescued.failed.isEmpty ? "" : " \(count(rescued.failed.count, "file")) couldn’t be copied."))
+                Text("\(count(rescued.copied, "file")) copied and read back." + (rescued.failed.isEmpty ? "" : " \(count(rescued.failed.count, "file")) couldn’t be copied.")
+                    + (rescued.programs == 0 ? "" : " \(count(rescued.programs, "copy is a program", "copies are programs")). " + programNote))
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 80).padding(.bottom, 14)
             }
             Divider()
@@ -164,7 +166,7 @@ private struct ReportView: View {
                    detail: "Connect the drives listed below and check again, so those copies can be read.") { common }
         case .sameDrive:
             Header(icon: "exclamationmark.triangle.fill", tint: .orange, title: "Only if this drive keeps working.",
-                   detail: "Every file has a copy, but \(count(total(.sameDrive), "copy").replacingOccurrences(of: "copys", with: "copies")) \(total(.sameDrive) == 1 ? "is" : "are") on the same drive as “\(report.name)”, or on a disk image or drive that Holdfast can’t tell apart from it.") {
+                   detail: "Every file has a copy, but \(count(total(.sameDrive), "copy", "copies")) \(total(.sameDrive) == 1 ? "is" : "are") on the same drive as “\(report.name)”, or on a disk image or drive that Holdfast can’t tell apart from it.") {
                 copyMenu("Copy Them To", model.destinations.filter(\.separate)) { if case .sameDrive = $0 { true } else { false } }
                 common
             }

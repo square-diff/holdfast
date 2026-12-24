@@ -16,6 +16,7 @@ public enum HoldfastError: Error, Equatable {
     case overlapsPlace(String)
     case notEnoughSpace(needed: Int64)
     case noGoodCopy
+    case editedSince
     case cannotShare(String)
     case catalog(String)
 }
@@ -79,7 +80,7 @@ final class OpenFile {
         var s = stat()
         guard fstat(fd, &s) == 0, s.st_mode & S_IFMT == S_IFREG else {
             close(fd)
-            throw HoldfastError.problem(.unreadable)
+            throw HoldfastError.io(EFTYPE)
         }
         info = s
         // Read what is on the disk, not what is still in memory.
@@ -167,6 +168,31 @@ func hasResourceFork(_ path: String) -> Bool {
     getxattr(path, XATTR_RESOURCEFORK_NAME, nil, 0, 0, XATTR_NOFOLLOW) > 0
 }
 
+func string(_ buffer: [CChar]) -> String {
+    String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+}
+
+func hex(_ data: Data) -> String {
+    let digits = Array("0123456789abcdef".utf8)
+    return String(decoding: data.flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 15)]] }, as: UTF8.self)
+}
+
+/// Can be run as a program. Copies made by a sandboxed app are blocked from running, so people are told about these.
+public func isProgram(_ path: String) -> Bool {
+    var info = stat()
+    return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_mode & 0o111 != 0
+}
+
+/// Renames without ever replacing a file.
+func renameExclusively(_ old: String, to new: String) throws {
+    if renamex_np(old, new, UInt32(RENAME_EXCL)) == 0 { return }
+    // exFAT and FAT have no exclusive rename.
+    guard errno == ENOTSUP else { throw HoldfastError.io(errno) }
+    var info = stat()
+    guard lstat(new, &info) != 0, errno == ENOENT else { throw HoldfastError.io(EEXIST) }
+    guard rename(old, new) == 0 else { throw HoldfastError.io(errno) }
+}
+
 func canonicalPath(_ path: String) throws -> String {
     guard let resolved = realpath(path, nil) else { throw HoldfastError.io(errno) }
     defer { free(resolved) }
@@ -190,7 +216,7 @@ enum Walker {
         case file(Entry)
         /// `path` is a file that could not be used, or a folder that could not be opened.
         case problem(path: String, FileProblem, isFolder: Bool)
-        case empty
+        case empty(path: String, FileStamp)
         case link
     }
 
@@ -207,6 +233,10 @@ enum Walker {
         }
         defer { fts_close(tree) }
 
+        var fs = statfs()
+        guard statfs(root, &fs) == 0 else { throw HoldfastError.io(errno) }
+        let format = withUnsafeBytes(of: fs.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let hasAppleDoubles = ["exfat", "msdos"].contains(format)
         var device: dev_t?
         var managedLevel: Int?
         let prefix = root == "/" ? 1 : root.utf8.count + 1
@@ -238,6 +268,9 @@ enum Walker {
                 } else if item.pointee.fts_statp.pointee.st_dev != device {
                     try body(.problem(path: path, .otherDisk, isFolder: true))
                     fts_set(tree, item, FTS_SKIP)
+                } else if item.pointee.fts_statp.pointee.st_flags & UInt32(SF_DATALESS) != 0 {
+                    try body(.problem(path: path, .cloudOnly, isFolder: true))
+                    fts_set(tree, item, FTS_SKIP)
                 } else if managedLevel == nil, isManagedFolder(name, String(cString: full)) {
                     managedLevel = level
                 }
@@ -245,7 +278,7 @@ enum Walker {
                 if managedLevel == level { managedLevel = nil }
             case FTS_F:
                 let info = item.pointee.fts_statp.pointee
-                if name == ".DS_Store" || name == ".localized" || isAppleDouble(name, full) { continue }
+                if name == ".DS_Store" || name == ".localized" || (hasAppleDoubles && isAppleDouble(name, full)) { continue }
                 if valid == nil {
                     try body(.problem(path: path, .badName, isFolder: false))
                 } else if info.st_flags & UInt32(SF_DATALESS) != 0 {
@@ -253,7 +286,7 @@ enum Walker {
                 } else if info.st_size == 0 {
                     // An old Mac file can keep everything in its resource fork and look empty.
                     try body(hasResourceFork(String(cString: full))
-                        ? .problem(path: path, .resourceFork, isFolder: false) : .empty)
+                        ? .problem(path: path, .resourceFork, isFolder: false) : .empty(path: path, FileStamp(info)))
                 } else {
                     try body(.file(Entry(path: path, stamp: FileStamp(info), managed: managedLevel != nil)))
                 }
@@ -278,7 +311,7 @@ enum Walker {
         return (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isPackageKey]).isPackage) ?? false
     }
 
-    /// "._name" beside "name" holds that file's attributes on drives that cannot store them, not a file of its own.
+    /// "._name" beside "name" holds that file's attributes on drives that cannot store them. The attributes are read through "name".
     private static func isAppleDouble(_ name: String, _ path: UnsafePointer<CChar>) -> Bool {
         guard name.hasPrefix("._") else { return false }
         let full = String(cString: path) as NSString

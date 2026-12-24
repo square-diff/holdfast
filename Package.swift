@@ -9,7 +9,7 @@ let package = Package(
         .target(
             name: "HoldfastCore",
             dependencies: ["CHoldfast"],
-            linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("IOKit")]
+            linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("IOKit"), .linkedFramework("SystemConfiguration")]
         ),
         .executableTarget(name: "Holdfast", dependencies: ["HoldfastCore"]),
         .testTarget(name: "HoldfastCoreTests", dependencies: ["HoldfastCore", "Holdfast"]),

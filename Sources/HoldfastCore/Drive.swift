@@ -1,5 +1,6 @@
 import Foundation
 import IOKit
+import SystemConfiguration
 
 /// Which volume, and which physical drive, a folder is on.
 struct Drive: Equatable, Sendable {
@@ -14,6 +15,49 @@ struct Drive: Equatable, Sendable {
         a.provable && b.provable && a.key != b.key && a.volume != b.volume
     }
 
+    /// The host in "//user:password@host:port/share" or "host:/path", lowercased.
+    static func server(in source: String) -> String {
+        var host = source[...]
+        if host.hasPrefix("//") {
+            host = host.dropFirst(2).prefix { $0 != "/" }
+            if let at = host.lastIndex(of: "@") { host = host[host.index(after: at)...] }
+        } else if let end = host.range(of: ":/") {
+            host = host[..<end.lowerBound]
+        } else {
+            return ""
+        }
+        if host.hasPrefix("[") { host = host.dropFirst().prefix { $0 != "]" } }
+        else if host.filter({ $0 == ":" }).count == 1 { host = host.prefix { $0 != ":" } }
+        return (host.removingPercentEncoding ?? String(host)).lowercased()
+    }
+
+    static func isThisMac(_ server: String) -> Bool {
+        func short(_ name: String) -> String {
+            var name = name.lowercased()
+            for suffix in [".", "._smb._tcp.local", "._afpovertcp._tcp.local", ".local"] where name.hasSuffix(suffix) {
+                name.removeLast(suffix.count)
+            }
+            return name
+        }
+        var names: Set<String> = ["localhost", "::1"]
+        if let name = SCDynamicStoreCopyComputerName(nil, nil) as String? { names.insert(short(name)) }
+        if let name = SCDynamicStoreCopyLocalHostName(nil) as String? { names.insert(short(name)) }
+        var buffer = [CChar](repeating: 0, count: 256)
+        if gethostname(&buffer, buffer.count - 1) == 0 { names.insert(short(string(buffer))) }
+
+        var list: UnsafeMutablePointer<ifaddrs>?
+        if getifaddrs(&list) == 0 {
+            defer { freeifaddrs(list) }
+            for item in sequence(first: list, next: { $0?.pointee.ifa_next }) {
+                guard let address = item?.pointee.ifa_addr else { continue }
+                if getnameinfo(address, socklen_t(address.pointee.sa_len), &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST) == 0 {
+                    names.insert(string(buffer).lowercased())
+                }
+            }
+        }
+        return server.hasPrefix("127.") || names.contains(short(server))
+    }
+
     init(volume: String, key: String, provable: Bool) {
         (self.volume, self.key, self.provable) = (volume, key, provable)
     }
@@ -26,9 +70,12 @@ struct Drive: Equatable, Sendable {
         volume = uuid ?? source
 
         guard fs.f_flags & UInt32(MNT_LOCAL) != 0 else {
-            // "//user@server/share": two shares of one server are one place to lose.
-            let server = URL(string: "smb:" + source)?.host ?? source.split(separator: ":").first.map(String.init) ?? source
-            (key, provable) = ("network:" + server.lowercased(), true)
+            let format = withUnsafeBytes(of: fs.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            let server = Self.server(in: source)
+            // Two shares of one server are one place to lose. A share of this very Mac, or a file system made up by
+            // an app (an encrypted vault, a cloud mount), may be stored on the drive it seems separate from.
+            key = "network:" + server
+            provable = ["smbfs", "afpfs", "nfs"].contains(format) && !server.isEmpty && !Self.isThisMac(server)
             return
         }
 

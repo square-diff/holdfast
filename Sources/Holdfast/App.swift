@@ -48,6 +48,11 @@ struct HoldfastApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static var model: Model?
 
+    /// A folder dropped on the Dock icon, or opened with Holdfast from Finder.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let url = urls.first(where: \.hasDirectoryPath) { Self.model?.check(url) }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     /// Lets the operation in progress stop at a safe point first.
