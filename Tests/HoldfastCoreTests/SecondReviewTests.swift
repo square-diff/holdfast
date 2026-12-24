@@ -3,11 +3,6 @@ import Foundation
 import Testing
 @testable import HoldfastCore
 
-private func run(_ tool: String, _ arguments: [String]) -> Int32 {
-    let p = Process(); p.executableURL = URL(fileURLWithPath: tool); p.arguments = arguments
-    p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-    try! p.run(); p.waitUntilExit(); return p.terminationStatus
-}
 private func setDate(_ path: String, _ seconds: Int) {
     var t = [timespec(tv_sec: seconds, tv_nsec: 0), timespec(tv_sec: seconds, tv_nsec: 0)]
     utimensat(AT_FDCWD, path, &t, 0)
@@ -57,12 +52,12 @@ private func setDate(_ path: String, _ seconds: Int) {
     func madeUpInodes(fs: String) throws {
         let f = try Fixture()
         let image = f.path("disk.dmg"), mount = f.path("DriveB")
-        #expect(run("/usr/bin/hdiutil", ["create", "-size", "40m", "-fs", fs, "-volname", "HFT", image]) == 0)
-        #expect(run("/usr/bin/hdiutil", ["attach", image, "-nobrowse", "-mountpoint", mount]) == 0)
-        defer { _ = run("/usr/bin/hdiutil", ["detach", mount, "-force"]) }
-        func remount() {
-            #expect(run("/usr/bin/hdiutil", ["detach", mount, "-force"]) == 0)
-            #expect(run("/usr/bin/hdiutil", ["attach", image, "-nobrowse", "-mountpoint", mount]) == 0)
+        try hdiutil(["create", "-size", "40m", "-fs", fs, "-volname", "HFT", image])
+        try hdiutil(["attach", image, "-nobrowse", "-mountpoint", mount])
+        defer { try? hdiutil(["detach", mount, "-force"]) }
+        func remount() throws {
+            try hdiutil(["detach", mount, "-force"])
+            try hdiutil(["attach", image, "-nobrowse", "-mountpoint", mount])
         }
         let date = 1_700_000_000
 
@@ -82,7 +77,7 @@ private func setDate(_ path: String, _ seconds: Int) {
         try f.engine.scan(place, verify: true, Job())
         try FileManager.default.removeItem(atPath: f.path("DriveB/p/set"))
         for i in 0..<5 { try f.write("DriveB/p/other/b\(i)", randomData(25_000 + i)); setDate(f.path("DriveB/p/other/b\(i)"), date) }
-        remount()
+        try remount()
         let moved = try f.engine.scan(place, verify: true, Job())
         #expect(moved.newlyDamaged == 0)
 
@@ -90,7 +85,7 @@ private func setDate(_ path: String, _ seconds: Int) {
         try f.write("DriveB/p/photo", randomData(100_000))
         try f.engine.scan(place, verify: true, Job())
         try f.damage("DriveB/p/photo", at: 100, count: 10)
-        remount()
+        try remount()
         #expect(try f.engine.scan(place, verify: true, Job()).newlyDamaged == 1, "damage missed after a remount")
     }
 }

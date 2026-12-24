@@ -3,6 +3,23 @@ import Foundation
 import Testing
 @testable import HoldfastCore
 
+/// The test groups run as separate processes, and macOS can refuse to mount a disk image while it is busy with others,
+/// so these take turns.
+func hdiutil(_ arguments: [String]) throws {
+    let lock = open(NSTemporaryDirectory() + "holdfast-tests-hdiutil.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+    defer { close(lock) }
+    try #require(flock(lock, LOCK_EX) == 0)
+    let p = Process(), pipe = Pipe()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+    p.arguments = arguments
+    p.standardOutput = pipe
+    p.standardError = pipe
+    try p.run()
+    let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    p.waitUntilExit()
+    try #require(p.terminationStatus == 0, "hdiutil \(arguments[0]): \(output)")
+}
+
 /// Folders under a temporary directory. A path containing "/DriveB/" counts as a separate physical drive.
 final class Fixture {
     let base: String
@@ -426,19 +443,10 @@ func randomData(_ count: Int) -> Data {
 
     @Test func diskImageIsNeverASeparateDrive() throws {
         let f = try Fixture()
-        func hdiutil(_ arguments: [String]) throws -> Int32 {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-            p.arguments = arguments
-            p.standardOutput = FileHandle.nullDevice
-            p.standardError = FileHandle.nullDevice
-            try p.run(); p.waitUntilExit()
-            return p.terminationStatus
-        }
         let image = f.path("disk.dmg"), mount = f.path("mount")
-        #expect(try hdiutil(["create", "-size", "20m", "-fs", "APFS", "-volname", "HF", image]) == 0)
-        #expect(try hdiutil(["attach", image, "-nobrowse", "-mountpoint", mount]) == 0)
-        defer { _ = try? hdiutil(["detach", mount, "-force"]) }
+        try hdiutil(["create", "-size", "20m", "-fs", "APFS", "-volname", "HF", image])
+        try hdiutil(["attach", image, "-nobrowse", "-mountpoint", mount])
+        defer { try? hdiutil(["detach", mount, "-force"]) }
         let drive = try Drive(containing: mount)
         #expect(!drive.provable)
         #expect(!Drive.isSeparate(drive, try Drive(containing: NSHomeDirectory())))

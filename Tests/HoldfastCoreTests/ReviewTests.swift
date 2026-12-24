@@ -145,9 +145,9 @@ private func sh(_ tool: String, _ arguments: [String]) -> (Int32, String) {
     func otherFileSystems(fs: String) throws {
         let f = try Fixture()
         let image = f.path("disk.dmg"), mount = f.path("DriveB")
-        #expect(sh("/usr/bin/hdiutil", ["create", "-size", "400m", "-fs", fs, "-volname", "HFT", image]).0 == 0)
-        #expect(sh("/usr/bin/hdiutil", ["attach", image, "-nobrowse", "-mountpoint", mount]).0 == 0)
-        defer { _ = sh("/usr/bin/hdiutil", ["detach", mount, "-force"]) }
+        try hdiutil(["create", "-size", "400m", "-fs", fs, "-volname", "HFT", image])
+        try hdiutil(["attach", image, "-nobrowse", "-mountpoint", mount])
+        defer { try? hdiutil(["detach", mount, "-force"]) }
         let contents = randomData(300_000)
         try f.write("DriveA/p/photo.jpg", contents)
         setxattr(f.path("DriveA/p/photo.jpg"), "user.tag", "1", 1, 0, 0)
@@ -170,8 +170,8 @@ private func sh(_ tool: String, _ arguments: [String]) -> (Int32, String) {
             #expect(try f.read("DriveB/backup/photo.jpg") == contents)
         } else { Issue.record("damage not found on \(fs)") }
         // second scan after remount must not call anything damaged
-        #expect(sh("/usr/bin/hdiutil", ["detach", mount, "-force"]).0 == 0)
-        #expect(sh("/usr/bin/hdiutil", ["attach", image, "-nobrowse", "-mountpoint", mount]).0 == 0)
+        try hdiutil(["detach", mount, "-force"])
+        try hdiutil(["attach", image, "-nobrowse", "-mountpoint", mount])
         let again = try f.engine.scan(backup, verify: false, Job())
         #expect(again.newlyDamaged == 0)
     }
