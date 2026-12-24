@@ -2,6 +2,8 @@
 
 A Mac app that knows where the copies of your files are, and whether each copy is still good. It needs macOS 14 or later.
 
+**This is a pre-release.** Separate drives have only been simulated in tests, and network drives have not been tried. Until you have seen it work with your own drives, check its "Yes" yourself before you delete anything that matters.
+
 ## What it answers
 
 You add places: folders or drives where copies of your files are kept. Holdfast records what every file in them contains (its SHA-256).
@@ -15,7 +17,7 @@ Holdfast has no command that deletes your files.
 
 ## Install
 
-1. Download `Holdfast-1.0.0.zip` and `Holdfast-1.0.0.zip.sha256` into the same folder.
+1. Download `Holdfast-1.0.0.zip` and `Holdfast-1.0.0.zip.sha256` from the [releases page](https://github.com/square-diff/holdfast/releases) into the same folder.
 2. Optionally, in Terminal, in that folder: `shasum -c Holdfast-1.0.0.zip.sha256`. This detects a broken download. It does not prove who made the file.
 3. Unzip and move `Holdfast.app` to Applications.
 
