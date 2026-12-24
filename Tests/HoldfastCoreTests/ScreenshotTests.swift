@@ -17,7 +17,7 @@ struct ScreenshotTests {
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = NSHostingView(rootView: content.frame(width: width, height: 640).background(Color(nsColor: .windowBackgroundColor)))
-        for _ in 0..<12 {
+        for _ in 0..<4 {
             window.contentView?.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(100))
         }
