@@ -6,7 +6,7 @@ A Mac app that knows where the copies of your files are, and whether each copy i
 
 You add places: folders or drives where copies of your files are kept. Holdfast records what every file in them contains (its SHA-256).
 
-1. **Can I delete this?** Choose a folder or an old drive. Holdfast reads every file, then reads a copy of each one elsewhere, and lists what exists only there. It can copy those files to one of your places and read the copies back. It only answers yes when every file, and a copy of it on another physical drive, was read during that check.
+1. **Can I delete this?** Choose a folder or an old drive. Holdfast reads every file, then reads a copy of each one elsewhere, and lists what exists only there. It can copy those files to one of your places, read the copies back and check again. You can also drop a folder on the Dock icon. It only answers yes when every file, and a copy of it on another physical drive, was read during that check.
 2. **Is anything silently damaged?** Verify reads files again and flags contents that changed while the modification date did not.
 3. **Can it be fixed?** From another good copy, or from recovery data (Reed-Solomon) that you can turn on for a place with no second copy. The damaged file is kept beside the repaired one under a new name.
 4. **Where did my space go?** Identical files on one APFS drive can share storage. Every file stays where it is.
@@ -58,9 +58,11 @@ The catalog (file names, sizes, dates and hashes) and any recovery data stay on 
 - It compares file contents, not Finder tags or comments.
 - Files with resource forks are not compared in full, so a folder that holds any is never called safe.
 - Files that share storage also share damage. Sharing does not replace a copy on another drive.
+- macOS puts a quarantine mark on every file a sandboxed app writes, so files that Holdfast copies, repairs or makes share storage carry it. Documents open as usual. If macOS refuses to run a copied or repaired program, remove the mark with `xattr -d com.apple.quarantine <file>`. Holdfast never touches programs, installers or disk images when sharing storage.
+- Damage is recognised by contents that changed while the modification date did not. Software that edits a file and puts the old date back looks the same; you can mark such a change as intended.
 - Recovery data is not a backup. It repairs small damage. It cannot replace a lost file or drive.
 - Disk images never count as separate drives.
-- A network share is counted by its server: two shares on one server are one place to lose.
+- A network share is counted by its server: two shares on one server are one place to lose. Folders shared by this Mac and mounts made by apps, such as encrypted vaults, never count as separate drives.
 - Files stored only in the cloud are not downloaded, and anything that could not be read prevents a safe answer.
 - A safe answer covers the files as they were when the check finished.
 

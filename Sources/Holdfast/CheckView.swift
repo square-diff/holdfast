@@ -154,7 +154,7 @@ private struct ReportView: View {
                    detail: "Holdfast read all \(count(report.files.count, "file")) and a copy of each, finishing at \(time). Files added or changed after that aren’t covered.") { common }
         case .onlyHere:
             Header(icon: "xmark.octagon.fill", tint: .red, title: "No. \(count(total(.onlyHere), "file")) \(total(.onlyHere) == 1 ? "exists" : "exist") only in “\(report.name)”.",
-                   detail: "That’s \(size(bytes(.onlyHere))) you would lose. Copy them somewhere else first, or look through them below.") {
+                   detail: "Your places hold no good copy of them. That’s \(size(bytes(.onlyHere))) you could lose. Copy them somewhere else first, or look through them below.") {
                 copyMenu("Copy Them To", model.destinations) { $0 == .onlyHere }
                 common
             }

@@ -409,6 +409,9 @@ func randomData(_ count: Int) -> Data {
         try f.write("DriveA/p/.git/b", contents)
         try f.write("DriveA/p/Thing.app/Contents/c", contents)
         try f.write("DriveA/p/Library/d", contents)
+        try f.write("DriveA/p/installer.dmg", contents)
+        try f.write("DriveA/p/installer.pkg", contents)
+        try f.write("DriveA/p/run.command", contents)
         try f.add("DriveA/p")
         #expect(try f.engine.duplicates(Job()).isEmpty)
     }

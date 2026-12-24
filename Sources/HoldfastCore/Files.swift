@@ -177,7 +177,7 @@ func hex(_ data: Data) -> String {
     return String(decoding: data.flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 15)]] }, as: UTF8.self)
 }
 
-/// Can be run as a program. Copies made by a sandboxed app are blocked from running, so people are told about these.
+/// Can be run as a program. macOS can refuse to run copies made by a sandboxed app, so people are told about these.
 public func isProgram(_ path: String) -> Bool {
     var info = stat()
     return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_mode & 0o111 != 0

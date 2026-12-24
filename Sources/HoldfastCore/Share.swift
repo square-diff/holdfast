@@ -1,5 +1,6 @@
 import CHoldfast
 import Foundation
+import UniformTypeIdentifiers
 
 public struct DuplicateFile: Sendable, Identifiable, Hashable {
     public var id: Int64
@@ -46,7 +47,7 @@ extension Engine {
                                              [.blob(hash)], Catalog.file)
                 let files = rows.compactMap { row in
                     roots[row.place].map { DuplicateFile(id: row.id, place: $0.0.name, path: $0.1 + "/" + row.path) }
-                }
+                }.filter { !isCheckedOnOpening($0.path) }
                 let own = files.map { hf_private_size($0.path) }.filter { $0 >= 0 }
                 let reclaimable = own.reduce(0, +) - (own.max() ?? 0)
                 if files.count > 1, reclaimable > 0 {
@@ -99,8 +100,8 @@ func shareStorage(of keeper: String, with path: String, _ job: Job) throws -> Fi
         throw HoldfastError.cannotShare("The files are not two separate files on one disk.")
     }
     guard old.info.st_nlink == 1, old.info.st_uid == getuid(), (old.info.st_flags | source.info.st_flags) & special == 0,
-          old.info.st_mode & 0o111 == 0 else {
-        throw HoldfastError.cannotShare("The file is locked, linked, compressed or executable.")
+          !isCheckedOnOpening(path) else {
+        throw HoldfastError.cannotShare("The file is locked, linked, compressed or a program.")
     }
     // An app may have a recently saved file open, and would keep writing to the replaced one.
     guard Date().timeIntervalSince1970 - Double(old.info.st_mtimespec.tv_sec) > 3600 else {
@@ -142,6 +143,15 @@ func shareStorage(of keeper: String, with path: String, _ job: Job) throws -> Fi
         if lstat(temporary, &info) == 0, info.st_ino == cloneInode { unlink(temporary) }
         throw error
     }
+}
+
+/// macOS puts a quarantine mark on files a sandboxed app writes. Documents still open normally with it, but
+/// programs, installers and disk images may not, so those are left alone.
+private func isCheckedOnOpening(_ path: String) -> Bool {
+    if isProgram(path) { return true }
+    guard let type = UTType(filenameExtension: (path as NSString).pathExtension) else { return false }
+    let checked = [.executable, .shellScript, .diskImage, .application, UTType("com.apple.installer-package-archive")]
+    return checked.contains { $0.map(type.conforms) ?? false }
 }
 
 private func contentsEqual(_ a: OpenFile, _ b: OpenFile, _ job: Job) throws -> Bool {

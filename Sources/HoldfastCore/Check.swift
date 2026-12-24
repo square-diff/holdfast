@@ -48,7 +48,7 @@ public struct RescueResult: Sendable {
     public var folder: String
     public var copied: Int
     public var failed: [String]
-    /// Copied programs and scripts, which macOS will not run because a sandboxed app wrote them.
+    /// Copied programs and scripts, which macOS can refuse to run because a sandboxed app wrote them.
     public var programs: Int
 }
 

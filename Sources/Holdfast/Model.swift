@@ -220,6 +220,10 @@ final class Model {
     func check(_ url: URL, keepingRescue: Bool = false) {
         guard job == nil else { return }
         screen = .check
+        guard (try? engine.places().isEmpty) == false else {
+            message = "Add a place first. Without one, there’s nothing to compare “\(url.lastPathComponent)” with."
+            return
+        }
         report = nil
         if !keepingRescue { rescued = nil }
         // Dropped folders need this; for chosen ones it does nothing. Kept open so the report's files stay reachable.
@@ -283,8 +287,8 @@ func reveal(_ path: String) {
 
 // MARK: Words
 
-/// macOS marks every file a sandboxed app writes, and won't run programs that carry the mark.
-let programNote = "macOS won’t run them until you remove the quarantine mark it puts on files written by sandboxed apps. In Terminal: xattr -d com.apple.quarantine, then the file."
+/// macOS marks every file a sandboxed app writes, and can refuse to run programs that carry the mark.
+let programNote = "If macOS refuses to run one, remove the quarantine mark it puts on files written by sandboxed apps. In Terminal: xattr -d com.apple.quarantine, then the file."
 
 func describe(_ error: Error) -> String {
     switch error {

@@ -60,6 +60,6 @@ struct DuplicatesView: View {
 
     private var result: String {
         guard let result = model.shareResult else { return "" }
-        return "Freed \(size(result.bytes)) from \(count(result.shared, "file"))" + (result.skipped.isEmpty ? ". " : "; \(count(result.skipped.count, "file")) skipped because they’re locked, executable, linked or changed in the last hour. ")
+        return "Freed \(size(result.bytes)) from \(count(result.shared, "file"))" + (result.skipped.isEmpty ? ". " : "; \(count(result.skipped.count, "file")) skipped because they’re locked, linked, in use or changed in the last hour. ")
     }
 }
